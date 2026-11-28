@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}批次台账 · 退款日报核查{% endblock %}
+{% block content %}
+<section class="cards">
+  <div class="card">
+    <span class="label">已入账最高批号（watermark）</span>
+    <strong class="value">{{ watermark }}</strong>
+  </div>
+  <div class="card">
+    <span class="label">下一批将获得批号</span>
+    <strong class="value">{{ next_seq }}</strong>
+  </div>
+  <div class="card">
+    <span class="label">当前补账中批次</span>
+    <strong class="value">
+      {% if active %}#{{ active.id }}{% else %}无{% endif %}
+    </strong>
+  </div>
+</section>
+
+{% if active %}
+<div class="notice">
+  批次 #{{ active.id }} 正在补账中，尚未分配批号。核查仍以已入账的第 0–{{ watermark }} 批为准；
+  请复核后入账或标记失败，才能继续提交新的补账批次。
+</div>
+{% endif %}
+
+<section class="panel">
+  <h2>提交补账批次</h2>
+  <p class="muted">每行一个门店，金额为整数分（可为负）。提交后进入“补账中”，复核无误再入账，入账时原子分配连续批号。</p>
+  <form method="post" action="{{ url_for('create_batch') }}" id="batch-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field-row">
+      <div class="field">
+        <label for="biz_date">业务日期（可选）</label>
+        <input type="date" id="biz_date" name="biz_date">
+      </div>
+      <div class="field grow">
+        <label for="note">备注（可选）</label>
+        <input type="text" id="note" name="note" maxlength="200" placeholder="例如：门店 A 退货补记">
+      </div>
+    </div>
+    <table class="grid" id="delta-table">
+      <thead><tr><th>门店</th><th>净退款变动（分）</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><input type="text" name="store" maxlength="64" placeholder="如 S001" required></td>
+          <td><input type="text" name="amount" inputmode="numeric" placeholder="如 1250 或 -300" required></td>
+          <td><button type="button" class="link remove-row">删除</button></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="actions">
+      <button type="button" id="add-row" class="secondary">添加一行</button>
+      <button type="submit" {% if active %}disabled title="请先处理补账中批次"{% endif %}>暂存为补账中</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>批次记录</h2>
+  {% if batches %}
+  <table class="grid">
+    <thead>
+      <tr><th>批次</th><th>批号</th><th>状态</th><th>业务日期</th><th>门店·变动（分）</th><th>合计（分）</th><th>备注</th><th>时间</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for batch in batches %}
+      <tr>
+        <td>#{{ batch.id }}</td>
+        <td>{{ batch.seq if batch.seq is not none else "—" }}</td>
+        <td><span class="badge {{ batch.status }}">
+          {% if batch.status == 'posted' %}已入账{% elif batch.status == 'in_progress' %}补账中{% else %}失败{% endif %}
+        </span></td>
+        <td>{{ batch.biz_date or "—" }}</td>
+        <td class="deltas">
+          {% for store, amount in batch.deltas %}
+            <span class="chip">{{ store }}: {{ "%+d"|format(amount) }}</span>
+          {% endfor %}
+        </td>
+        <td class="num">{{ "%+d"|format(batch.delta_total) }}</td>
+        <td>{{ batch.note }}</td>
+        <td class="muted">
+          {{ batch.committed_at or batch.failed_at or batch.created_at }}
+        </td>
+        <td>
+          {% if batch.status == 'in_progress' %}
+          <form method="post" action="{{ url_for('commit_batch', batch_id=batch.id) }}" class="inline">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="small">入账</button>
+          </form>
+          <form method="post" action="{{ url_for('fail_batch', batch_id=batch.id) }}" class="inline"
+                onsubmit="return confirm('确认将该批次标记为失败？该批次不会占用批号。');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="reason" value="人工标记失败">
+            <button type="submit" class="small danger">标记失败</button>
+          </form>
+          {% else %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">尚无批次。第 0 批为期初，所有门店净退款为 0 分。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>最近核查</h2>
+  {% if runs %}
+  <table class="grid">
+    <thead><tr><th>#</th><th>时间</th><th>文件</th><th>页数</th><th>行数</th><th>核查水位</th><th>结论</th><th></th></tr></thead>
+    <tbody>
+      {% for run in runs %}
+      <tr>
+        <td>{{ run.id }}</td>
+        <td class="muted">{{ run.created_at }}</td>
+        <td>{{ run.source_filename }}</td>
+        <td>{{ run.page_count }}</td>
+        <td>{{ run.row_count }}</td>
+        <td>0–{{ run.watermark }}</td>
+        <td>
+          {% if run.full_export %}<span class="badge posted">可拼全</span>
+          {% else %}<span class="badge failed">第 {{ run.earliest_break_page }} 页断开</span>{% endif %}
+        </td>
+        <td><a href="{{ url_for('audit_run', run_id=run.id) }}">查看</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">还没有核查记录。前往 <a href="{{ url_for('audit_page') }}">核查导出</a> 上传日报。</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  const tbody = document.querySelector('#delta-table tbody');
+  const addBtn = document.getElementById('add-row');
+
+  function bindRemove(btn) {
+    btn.addEventListener('click', function () {
+      if (tbody.rows.length > 1) {
+        btn.closest('tr').remove();
+      } else {
+        btn.closest('tr').querySelectorAll('input').forEach(i => i.value = '');
+      }
+    });
+  }
+
+  document.querySelectorAll('.remove-row').forEach(bindRemove);
+
+  addBtn.addEventListener('click', function () {
+    const row = document.createElement('tr');
+    row.innerHTML = '<td><input type="text" name="store" maxlength="64" placeholder="如 S001" required></td>' +
+                    '<td><input type="text" name="amount" inputmode="numeric" placeholder="如 1250 或 -300" required></td>' +
+                    '<td><button type="button" class="link remove-row">删除</button></td>';
+    tbody.appendChild(row);
+    bindRemove(row.querySelector('.remove-row'));
+  });
+})();
+</script>
+{% endblock %}

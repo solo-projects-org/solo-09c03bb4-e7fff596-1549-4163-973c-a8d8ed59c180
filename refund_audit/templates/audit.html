@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}核查导出 · 退款日报核查{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>上传日报并核查</h2>
+  <p class="muted">
+    当前核查水位：已入账第 0–{{ watermark }} 批（第 0 批为全零期初）。
+    补账中或失败的批次不参与本次核查。
+  </p>
+  {% if active %}
+  <div class="notice">
+    批次 #{{ active.id }} 处于补账中，尚未入账；本次核查不会包含它，仍按旧账 0–{{ watermark }} 核查。
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('run_audit') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field">
+      <label for="report">日报 CSV</label>
+      <input type="file" id="report" name="report" accept=".csv,text/csv" required>
+    </div>
+    <p class="hint">
+      列名可用：<code>page</code>（或页号/页码）、<code>store</code>（或门店）、
+      <code>net_refund</code>（或净退款额）。金额必须为整数分。页号从 1 起连续，同页门店不可重复。
+    </p>
+    <button type="submit">开始核查</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>规则速览</h2>
+  <ul class="rules">
+    <li>同一页的数据必须来自同一批入账后的账面余额。</li>
+    <li>后页所用批号必须大于或等于前页。</li>
+    <li>逐页给出可参与的批号区间，并汇总同批可用的批号区间。</li>
+    <li>无法拼全时，指出最早接不上的页及原因。</li>
+    <li>一次核查固定使用同一“已入账”快照；核查不会为每批复制整账。</li>
+  </ul>
+</section>
+
+<section class="panel">
+  <h2>样例 CSV</h2>
+<pre class="sample">page,store,net_refund
+1,S001,0
+1,S002,0
+2,S001,1200
+2,S002,-300
+3,S001,1500
+3,S002,-300</pre>
+  <p class="muted">该样例可直接保存为 UTF-8 CSV 上传；具体结果取决于已入账批次。</p>
+</section>
+{% endblock %}

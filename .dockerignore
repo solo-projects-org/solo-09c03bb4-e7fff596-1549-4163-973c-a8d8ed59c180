@@ -1,0 +1,12 @@
+.git
+.gitignore
+__pycache__
+*.py[cod]
+*.sqlite3
+*.sqlite3-*
+.venv
+venv
+data
+tests
+sample_data
+README.md

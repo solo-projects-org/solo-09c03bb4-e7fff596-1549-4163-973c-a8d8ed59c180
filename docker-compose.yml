@@ -1,0 +1,16 @@
+services:
+  web:
+    build: .
+    image: refund-audit:local
+    ports:
+      - "8000:8000"
+    environment:
+      SECRET_KEY: "change-me-in-production"
+      DATABASE_PATH: /data/refunds.sqlite3
+      MAX_BATCHES_SCANNED: "2000"
+    volumes:
+      - refund-data:/data
+    restart: unless-stopped
+
+volumes:
+  refund-data:
