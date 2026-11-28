@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}迁账 {% if run %}#{{ run.id }}{% endif %} · 退款日报核查{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="run-head">
+    <h2>门店迁账{% if run %}：预览 #{{ run.id }}{% endif %}</h2>
+    <a class="button-link" href="{{ url_for('index') }}">返回批次台账</a>
+  </div>
+  <p class="muted">
+    将一段<strong>已入账</strong>批号内错记在“错记门店”的原始变动，整段迁到“正确门店”。
+    预览只读取原账，不入账、不占批号。当前已入账水位：第 0–{{ watermark }} 批。
+  </p>
+  {% if active %}
+  <div class="notice">
+    批次 #{{ active.id }} 处于补账中。迁账预览只看已入账批次，不受影响；
+    迁账确认也不占用它的批号。
+  </div>
+  {% endif %}
+  <form method="post" action="{{ url_for('transfer_preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field-row">
+      <div class="field">
+        <label for="from_store">错记门店</label>
+        <input type="text" id="from_store" name="from_store" maxlength="64"
+               placeholder="如 S002" required
+               value="{{ run.from_store if run else '' }}">
+      </div>
+      <div class="field">
+        <label for="to_store">正确门店</label>
+        <input type="text" id="to_store" name="to_store" maxlength="64"
+               placeholder="如 S001" required
+               value="{{ run.to_store if run else '' }}">
+      </div>
+      <div class="field">
+        <label for="start_seq">起始批号（含）</label>
+        <input type="text" id="start_seq" name="start_seq" inputmode="numeric"
+               placeholder="如 1" required
+               value="{{ run.start_seq if run else '' }}">
+      </div>
+      <div class="field">
+        <label for="end_seq">结束批号（含）</label>
+        <input type="text" id="end_seq" name="end_seq" inputmode="numeric"
+               placeholder="如 3" required
+               value="{{ run.end_seq if run else '' }}">
+      </div>
+    </div>
+    <button type="submit">查看原始变动并预览</button>
+  </form>
+</section>
+
+{% if run %}
+<section class="panel">
+  <h2>预览 #{{ run.id }}：{{ run.from_store }} → {{ run.to_store }}</h2>
+  <dl class="meta">
+    <div><dt>批号区间</dt><dd>{{ run.start_seq }}–{{ run.end_seq }}（含两端）</dd></div>
+    <div><dt>命中的原始变动</dt><dd>{{ run.item_count }} 条</dd></div>
+    <div><dt>合计（分）</dt><dd class="num">{{ "%+d"|format(run.total_cents) }}</dd></div>
+    <div><dt>合计（元）</dt><dd class="num">{{ run.total_cents|cents }}</dd></div>
+    <div><dt>状态</dt><dd>
+      {% if run.is_committed %}
+        <span class="badge posted">已入账</span>
+        {% if run.batch_id %}批次 #{{ run.batch_id }}{% endif %}
+      {% else %}
+        <span class="badge in_progress">仅预览</span> 未入账、不占批号
+      {% endif %}
+    </dd></div>
+  </dl>
+
+  {% if run.is_committed %}
+    <div class="verdict ok">
+      ✅ 已确认。迁账批次已入账{% if run.batch_id %}（批次 #{{ run.batch_id }}）{% endif %}：
+      {{ run.from_store }} 冲回 <strong>{{ (-run.total_cents)|cents }}</strong> 元，
+      {{ run.to_store }} 记入 <strong>{{ run.total_cents|cents }}</strong> 元。
+      原批分录保持不变；旧核查仍按原水位查看。再次提交同一预览不会新建批次。
+    </div>
+  {% else %}
+    <p class="hint">
+      确认后将取下一个连续批号（当前应为第 {{ next_seq }} 批）新建一个<strong>迁账批次</strong>：
+      给 {{ run.from_store }} 冲回合计 <strong>{{ (-run.total_cents)|cents }}</strong> 元，
+      给 {{ run.to_store }} 记入同额 <strong>{{ run.total_cents|cents }}</strong> 元。
+      合计为负或零时照此办理。迁账批次不参与后续迁账预览。
+    </p>
+    {% if run.item_count == 0 %}
+      <div class="verdict bad">
+        该批号区间内 {{ run.from_store }} 没有任何原始变动，合计为 0。
+        确认仍会按合计 0 新建迁账批次（冲回 0、记入 0），不会改动任何原始变动。
+      </div>
+    {% endif %}
+    <form method="post" action="{{ url_for('transfer_confirm', run_id=run.id) }}"
+          onsubmit="return confirm('确认迁账将新建一个迁账批次并占用下一个连续批号，是否继续？');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit">确认迁账</button>
+    </form>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>命中的原始变动</h2>
+  {% if run.items %}
+  <table class="grid">
+    <thead>
+      <tr><th>原批号</th><th>原批次</th><th>门店</th><th>原始变动（分）</th>
+          <th>原始变动（元）</th><th>是否已被迁走</th></tr>
+    </thead>
+    <tbody>
+      {% for item in run.items %}
+      <tr>
+        <td>第 {{ item.batch_seq }} 批</td>
+        <td>#{{ item.batch_id }}</td>
+        <td>{{ run.from_store }}</td>
+        <td class="num">{{ "%+d"|format(item.delta_cents) }}</td>
+        <td class="num">{{ item.delta_cents|cents }}</td>
+        <td>
+          {% if item.claimed %}
+            <span class="badge failed">已被其他迁账单迁走</span>
+          {% else %}否{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      <tr>
+        <td colspan="3"><strong>合计</strong></td>
+        <td class="num"><strong>{{ "%+d"|format(run.total_cents) }}</strong></td>
+        <td class="num"><strong>{{ run.total_cents|cents }}</strong></td>
+        <td></td>
+      </tr>
+    </tbody>
+  </table>
+  {% if not run.is_committed and run.items|selectattr('claimed')|list %}
+    <div class="verdict bad">
+      部分原始变动已被其他迁账单迁走。确认时整单会被退回，并列出冲突的原批号。
+    </div>
+  {% endif %}
+  {% else %}
+  <p class="muted">该区间内没有 {{ run.from_store }} 的原始变动。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>迁账记录</h2>
+  {% if transfers %}
+  <table class="grid">
+    <thead>
+      <tr><th>#</th><th>时间</th><th>门店</th><th>批号区间</th><th>命中条数</th>
+          <th>合计（分）</th><th>状态</th><th>迁账批号</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for item in transfers %}
+      <tr>
+        <td>{{ item.id }}</td>
+        <td class="muted">{{ item.created_at }}</td>
+        <td>{{ item.from_store }} → {{ item.to_store }}</td>
+        <td>{{ item.start_seq }}–{{ item.end_seq }}</td>
+        <td>{{ item.item_count }}</td>
+        <td class="num">{{ "%+d"|format(item.total_cents) }}</td>
+        <td>
+          {% if item.is_committed %}<span class="badge posted">已入账</span>
+          {% else %}<span class="badge in_progress">仅预览</span>{% endif %}
+        </td>
+        <td>{{ item.batch_id if item.batch_id is not none else "—" }}</td>
+        <td><a href="{{ url_for('transfer_detail', run_id=item.id) }}">查看</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">还没有迁账记录。填写上方的门店与批号区间即可预览。</p>
+  {% endif %}
+</section>
+{% endblock %}

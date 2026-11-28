@@ -17,6 +17,10 @@ CREATE TABLE IF NOT EXISTS batches (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     seq          INTEGER UNIQUE,           -- NULL while 补账中/失败, assigned at commit
     status       TEXT NOT NULL CHECK (status IN ('in_progress', 'posted', 'failed')),
+    -- 'supplementary' = ordinary 补账 (the source of transferable movements)
+    -- 'migration'     = 迁账 batch created by a confirmed transfer preview
+    kind         TEXT NOT NULL DEFAULT 'supplementary'
+                 CHECK (kind IN ('supplementary', 'migration')),
     biz_date     TEXT,                     -- the day whose deltas this batch carries
     note         TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL,
@@ -64,6 +68,41 @@ CREATE TABLE IF NOT EXISTS audit_observations (
 
 CREATE INDEX IF NOT EXISTS ix_audit_observations_run
     ON audit_observations(run_id, page_no);
+
+-- ---------------------------------------------------------------- transfers
+-- A transfer preview (迁账预览) is a read-only snapshot: it records the
+-- wrong-store movements found in one posted batch range and their total.
+-- It does not touch the ledger and never occupies a batch number.
+CREATE TABLE IF NOT EXISTS transfer_runs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at    TEXT NOT NULL,
+    from_store    TEXT NOT NULL,          -- 错记门店
+    to_store      TEXT NOT NULL,          -- 正确门店
+    start_seq     INTEGER NOT NULL,       -- 起批号（含）
+    end_seq       INTEGER NOT NULL,       -- 止批号（含）
+    total_cents   INTEGER NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('preview', 'committed')),
+    batch_id      INTEGER REFERENCES batches(id),
+    committed_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS transfer_items (
+    run_id      INTEGER NOT NULL REFERENCES transfer_runs(id) ON DELETE CASCADE,
+    batch_id    INTEGER NOT NULL REFERENCES batches(id),
+    batch_seq   INTEGER NOT NULL,
+    delta_cents INTEGER NOT NULL,
+    PRIMARY KEY (run_id, batch_id)
+);
+
+-- One original movement = one (source batch, store) delta.  A row here is
+-- written only when a transfer actually posts, inside the same transaction
+-- that allocates the migration batch number.
+CREATE TABLE IF NOT EXISTS transfer_claims (
+    batch_id   INTEGER NOT NULL REFERENCES batches(id),
+    store_code TEXT NOT NULL,
+    run_id     INTEGER NOT NULL REFERENCES transfer_runs(id) ON DELETE CASCADE,
+    PRIMARY KEY (batch_id, store_code)
+);
 """
 
 
@@ -106,6 +145,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "biz_date" not in columns:  # pragma: no cover - only for old databases
         try:
             conn.execute("ALTER TABLE batches ADD COLUMN biz_date TEXT")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+    if "kind" not in columns:  # pragma: no cover - only for old databases
+        try:
+            conn.execute(
+                "ALTER TABLE batches ADD COLUMN kind TEXT NOT NULL DEFAULT 'supplementary'"
+            )
         except sqlite3.OperationalError as exc:
             if "duplicate column" not in str(exc).lower():
                 raise

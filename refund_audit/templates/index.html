@@ -71,7 +71,9 @@
         <td>{{ batch.seq if batch.seq is not none else "—" }}</td>
         <td><span class="badge {{ batch.status }}">
           {% if batch.status == 'posted' %}已入账{% elif batch.status == 'in_progress' %}补账中{% else %}失败{% endif %}
-        </span></td>
+        </span>
+        {% if batch.is_migration %}<span class="badge migration">迁账</span>{% endif %}
+        </td>
         <td>{{ batch.biz_date or "—" }}</td>
         <td class="deltas">
           {% for store, amount in batch.deltas %}
@@ -104,6 +106,44 @@
   {% else %}
   <p class="muted">尚无批次。第 0 批为期初，所有门店净退款为 0 分。</p>
   {% endif %}
+</section>
+
+<section class="panel">
+  <h2>门店迁账</h2>
+  <p class="muted">
+    选择已入账的起止批号，填写错记门店与正确门店，先看错记门店在这段批号内的原始变动和合计；
+    确认后按下一个连续批号入账。迁账不影响补账中的批次。当前已入账水位：第 0–{{ watermark }} 批。
+  </p>
+  <form method="post" action="{{ url_for('transfer_preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="field-row">
+      <div class="field">
+        <label for="from_store">错记门店</label>
+        <input type="text" id="from_store" name="from_store" maxlength="64"
+               placeholder="如 S002" required>
+      </div>
+      <div class="field">
+        <label for="to_store">正确门店</label>
+        <input type="text" id="to_store" name="to_store" maxlength="64"
+               placeholder="如 S001" required>
+      </div>
+      <div class="field">
+        <label for="start_seq">起始批号（含）</label>
+        <input type="text" id="start_seq" name="start_seq" inputmode="numeric"
+               placeholder="如 1" required>
+      </div>
+      <div class="field">
+        <label for="end_seq">结束批号（含）</label>
+        <input type="text" id="end_seq" name="end_seq" inputmode="numeric"
+               placeholder="如 3" required>
+      </div>
+      <div class="field">
+        <label>&nbsp;</label>
+        <button type="submit">预览迁账</button>
+      </div>
+    </div>
+  </form>
+  <p><a href="{{ url_for('transfer_page') }}">查看迁账记录 →</a></p>
 </section>
 
 <section class="panel">

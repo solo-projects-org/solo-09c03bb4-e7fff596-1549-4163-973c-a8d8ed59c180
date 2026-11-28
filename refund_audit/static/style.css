@@ -73,6 +73,7 @@ td.num, th.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .badge.posted { background: #e7f4ec; color: var(--ok); }
 .badge.in_progress { background: #fff3dc; color: var(--warn); }
 .badge.failed { background: #fdecea; color: var(--bad); }
+.badge.migration { background: #e8eefc; color: var(--accent); }
 
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }

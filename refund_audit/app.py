@@ -20,7 +20,7 @@ from flask import (
 )
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from . import ledger, reports
+from . import ledger, reports, transfers
 from .db import close_db, get_db, init_db
 from .reconcile import (
     AnalysisLimitError,
@@ -107,6 +107,28 @@ def create_app(config: dict | None = None) -> Flask:
         flash("上传文件过大（请求体上限 6 MiB）", "error")
         return redirect(url_for("audit_page"))
 
+    def _render_index():
+        conn = get_db()
+        return render_template(
+            "index.html",
+            watermark=ledger.posted_watermark(conn),
+            next_seq=ledger.next_seq(conn),
+            batches=ledger.list_batches(conn, limit=30),
+            active=ledger.active_batch(conn),
+            runs=reports.list_runs(conn, limit=10),
+        )
+
+    def _render_transfer(run):
+        conn = get_db()
+        return render_template(
+            "transfer.html",
+            run=run,
+            watermark=ledger.posted_watermark(conn),
+            next_seq=ledger.next_seq(conn),
+            active=ledger.active_batch(conn),
+            transfers=transfers.list_runs(conn, limit=10),
+        )
+
     @app.template_filter("intervals")
     def intervals_filter(values):
         return format_intervals([tuple(pair) for pair in values])
@@ -124,15 +146,7 @@ def create_app(config: dict | None = None) -> Flask:
 
     @app.get("/")
     def index():
-        conn = get_db()
-        return render_template(
-            "index.html",
-            watermark=ledger.posted_watermark(conn),
-            next_seq=ledger.next_seq(conn),
-            batches=ledger.list_batches(conn, limit=30),
-            active=ledger.active_batch(conn),
-            runs=reports.list_runs(conn, limit=10),
-        )
+        return _render_index()
 
     # ------------------------------------------------------------------ ledger
     @app.post("/batches")
@@ -184,6 +198,78 @@ def create_app(config: dict | None = None) -> Flask:
         else:
             flash(f"批次 #{batch.id} 已标记失败；批号未消耗", "success")
         return redirect(url_for("index"))
+
+    # --------------------------------------------------------------- transfers
+    @app.get("/transfers")
+    def transfer_page():
+        conn = get_db()
+        return render_template(
+            "transfer.html",
+            run=None,
+            watermark=ledger.posted_watermark(conn),
+            next_seq=ledger.next_seq(conn),
+            active=ledger.active_batch(conn),
+            transfers=transfers.list_runs(conn, limit=20),
+        )
+
+    @app.post("/transfers/preview")
+    def transfer_preview():
+        conn = get_db()
+        try:
+            run = transfers.preview(
+                conn,
+                request.form.get("from_store", ""),
+                request.form.get("to_store", ""),
+                request.form.get("start_seq", ""),
+                request.form.get("end_seq", ""),
+            )
+        except (ValidationError, ConflictError) as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("index"))
+        except sqlite3.Error:
+            app.logger.exception("transfer_preview failed")
+            flash("数据库错误，迁账预览未生成", "error")
+            return redirect(url_for("index"))
+        return redirect(url_for("transfer_detail", run_id=run.id))
+
+    @app.get("/transfers/<int:run_id>")
+    def transfer_detail(run_id: int):
+        conn = get_db()
+        run = transfers.get_run(conn, run_id)
+        if run is None:
+            flash("迁账预览不存在", "error")
+            return redirect(url_for("index"))
+        return _render_transfer(run)
+
+    @app.post("/transfers/<int:run_id>/confirm")
+    def transfer_confirm(run_id: int):
+        conn = get_db()
+        try:
+            run, batch, already = transfers.confirm(conn, run_id)
+        except ConflictError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("transfer_detail", run_id=run_id))
+        except ValidationError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("transfer_detail", run_id=run_id))
+        except sqlite3.Error:
+            app.logger.exception("transfer_confirm failed")
+            flash("数据库错误，迁账未生效；未占用批号", "error")
+            return redirect(url_for("transfer_detail", run_id=run_id))
+        if already:
+            flash(
+                f"该预览已于 {run.committed_at} 确认，迁账批号为第 {batch.seq} 批"
+                "（本次未新建批次）",
+                "success",
+            )
+        else:
+            flash(
+                f"迁账已入账为第 {batch.seq} 批："
+                f"{run.from_store} 冲回 {-run.total_cents:+d} 分，"
+                f"{run.to_store} 记入 {run.total_cents:+d} 分",
+                "success",
+            )
+        return redirect(url_for("transfer_detail", run_id=run_id))
 
     # ------------------------------------------------------------------- audit
     @app.get("/audit")

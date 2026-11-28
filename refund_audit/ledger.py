@@ -26,6 +26,7 @@ class Batch:
     id: int
     seq: int | None
     status: str
+    kind: str
     note: str
     biz_date: str | None
     created_at: str
@@ -37,12 +38,17 @@ class Batch:
     def delta_total(self) -> int:
         return sum(amount for _, amount in self.deltas)
 
+    @property
+    def is_migration(self) -> bool:
+        return self.kind == "migration"
+
 
 def _row_to_batch(row: sqlite3.Row, deltas=()) -> Batch:
     return Batch(
         id=int(row["id"]),
         seq=None if row["seq"] is None else int(row["seq"]),
         status=row["status"],
+        kind=row["kind"],
         note=row["note"],
         biz_date=row["biz_date"],
         created_at=row["created_at"],
